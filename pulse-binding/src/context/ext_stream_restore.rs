@@ -146,9 +146,44 @@ impl StreamRestore {
         where F: FnMut(bool) + 'static
     {
         assert!(data.len() <= u32::MAX as usize);
+
+        // Warning: New CStrings will be immediately freed if not bound to a variable,
+        // leading to as_ptr() giving dangling pointers!
+        let mut c_strings: Vec<CString> = Vec::new();
+        let mut c_infos: Vec<InfoInternal> = Vec::with_capacity(data.len());
+
+        for info in data {
+            let name_ptr = match &info.name {
+                Some(name) => {
+                    let cs = CString::new(name.as_ref()).unwrap();
+                    let ptr = cs.as_ptr();
+                    c_strings.push(cs);
+                    ptr
+                },
+                None => null(),
+            };
+            let device_ptr = match &info.device {
+                Some(device) => {
+                    let cs = CString::new(device.as_ref()).unwrap();
+                    let ptr = cs.as_ptr();
+                    c_strings.push(cs);
+                    ptr
+                },
+                None => null(),
+            };
+
+            c_infos.push(InfoInternal {
+                name: name_ptr,
+                channel_map: unsafe { mem::transmute(info.channel_map) },
+                volume: unsafe { mem::transmute(info.volume) },
+                device: device_ptr,
+                mute: info.mute as i32,
+            });
+        }
+
         let cb_data = box_closure_get_capi_ptr::<dyn FnMut(bool)>(Box::new(callback));
         let ptr = unsafe {
-            capi::pa_ext_stream_restore_write(self.context, mode, mem::transmute(data.as_ptr()),
+            capi::pa_ext_stream_restore_write(self.context, mode, c_infos.as_ptr(),
                 data.len() as u32, apply_immediately as i32, Some(super::success_cb_proxy),
                 cb_data)
         };
